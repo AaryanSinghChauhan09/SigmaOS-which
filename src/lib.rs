@@ -222,7 +222,11 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let p = mkexe(d.path(), "prog");
         let name = p.to_string_lossy().to_string();
-        let (lines, ok) = locate(&[name.clone()], "/nonexistent", &WhichOpts::default());
+        let (lines, ok) = locate(
+            std::slice::from_ref(&name),
+            "/nonexistent",
+            &WhichOpts::default(),
+        );
         assert!(ok);
         assert_eq!(lines, vec![name]);
     }
