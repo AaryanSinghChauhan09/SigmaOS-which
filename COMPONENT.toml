@@ -1,0 +1,22 @@
+[component]
+name = "SigmaOS-which"
+kind = "library"
+version = "0.1.0"
+format = "rust"
+id = "which"
+license = "GPL-3.0-or-later"
+description = "which(1)-compatible PATH search: first/all matches, -s silent, slash-path direct check, executability test"
+
+[component.metadata]
+category = "system"
+branch = "main"
+docs = "README.md"
+
+[contract]
+provides = ["which", "sigmaos-which"]
+depends_on = []
+
+[maturity]
+status = "stable"
+test_evidence = "cargo test: 8 unit tests green; verified vs debianutils which 2.23; clippy -D warnings clean; fmt clean"
+next_milestone = "--read-alias/--skip-alias (bash integration); tilde expansion; non-PATH env"
