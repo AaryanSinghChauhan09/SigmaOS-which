@@ -8,10 +8,10 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 - **Component:** SigmaOS-which
 - **Description:** which(1)-compatible PATH search: first/all matches, -s silent, slash-path direct check, executability test
-- **Implementation:** Rust crate — 2 source file(s), ~310 LOC
+- **Implementation:** Rust crate — 2 source file(s), ~404 LOC
 - **Language:** rust · **Maturity:** stable
 - **Tests:** no `tests/` dir · **CI workflows:** 1
-- **Last commit:** which: fmt (2026-12-10)
+- **Last commit:** fix(which): faithful port of debianutils which shell semantics (2026-12-11)
 - **Working tree:** clean
 
 ## Connection status
