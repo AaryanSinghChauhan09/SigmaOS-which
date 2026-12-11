@@ -1,23 +1,44 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #![forbid(unsafe_code)]
-//! which(1)-compatible command locator.
+//! which(1)-compatible command locator — faithful port of the Debian
+//! debianutils `which` POSIX-shell implementation.
 //!
-//! Searches `PATH` for executable files matching each argument:
+//! Semantics mirrored from the reference script:
 //!
-//! - no flags: print the first match per argument
-//! - `-a` / `--all`: print every match
-//! - `-s` / `--silent`: no output; exit status only
-//! - names containing `/` are checked directly (must be executable)
-//! - exit 0 iff every argument was found
+//! - `getopts as`: `-a` print all matches, `-s` silent; options may be
+//!   clustered (`-as`); parsing stops at the first non-option operand or
+//!   a `--` terminator; anything after that is an operand.
+//! - Illegal option: the shell's getopts writes `Illegal option -X` to
+//!   stderr; the script then prints `Usage: $0 [-as] args` to *stdout*
+//!   (suppressed when `-s` was already seen) and exits 2.
+//! - No operands: exit 1, no output.
+//! - Unset PATH falls back to the shell's default PATH; a set-but-empty
+//!   PATH searches nothing.
+//! - A PATH ending in `<non-colon>:` gets an extra `:` appended so the
+//!   trailing empty element (cwd) survives field splitting.
+//! - Field splitting is on `:` only; a single trailing empty field is
+//!   dropped; empty elements mean `.` and display as `./name`.
+//! - Names containing `/` are tested literally; others are searched in
+//!   PATH order. A match requires `-f` (regular file, symlinks followed)
+//!   and `-x` (access(X_OK) semantics). Display is the literal
+//!   `element/name` concatenation — no normalization.
+//! - `-a` prints every match; without it only the first per name.
+//!   Exit 0 iff every operand was found.
 //!
-//! Verified against Debian which (debianutils) 2.23 semantics.
+//! Verified against Debian which (debianutils) via differential testing.
 
 use std::env;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::io::{self, Write};
+#[cfg(unix)]
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+use std::sync::OnceLock;
 
-/// Options parsed from argv.
+/// Shell default PATH used when PATH is unset (dash's compiled default).
+const DEFAULT_PATH: &[u8] = b"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct WhichOpts {
     /// Print all matches (`-a`).
@@ -26,250 +47,345 @@ pub struct WhichOpts {
     pub silent: bool,
 }
 
-/// Result of locating one name.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Found {
-    /// Display string for the match (dir-joined path or literal arg).
-    pub display: String,
-    /// Whether the file is executable.
-    pub executable: bool,
+/// Result of option parsing.
+pub enum ParseResult {
+    /// Options parsed; operands follow.
+    Ok(WhichOpts, Vec<OsString>),
+    /// getopts hit an illegal option character; bool = SILENT already set.
+    Illegal(u8, bool),
 }
 
-/// Is `path` an executable regular file (or symlink to one)?
-pub fn is_executable(path: &Path) -> bool {
-    let Ok(meta) = fs::metadata(path) else {
-        return false;
-    };
-    if !meta.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        meta.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
-}
-
-/// All PATH directories, in order. Empty PATH elements mean cwd.
-/// `path_env` is the raw PATH string (`:`-separated; `::` = empty elt).
-pub fn path_dirs(path_env: &str) -> Vec<PathBuf> {
-    if path_env.is_empty() {
-        return Vec::new();
-    }
-    path_env
-        .split(':')
-        .map(|p| {
-            if p.is_empty() {
-                PathBuf::from(".")
-            } else {
-                PathBuf::from(p)
+/// POSIX `getopts as` over `args` (argv without argv[0]).
+///
+/// Mirrors dash getopts: `-` alone and the first non-option argument
+/// terminate option processing; `--` terminates it and is consumed;
+/// `--x` (any arg starting with `--` other than exactly `--`) is an
+/// illegal `-` option; clusters are scanned left to right and the first
+/// unknown character aborts with that character as optopt.
+pub fn parse_args(args: &[OsString]) -> ParseResult {
+    let mut opts = WhichOpts::default();
+    let mut i = 0usize;
+    while i < args.len() {
+        let a = args[i].as_bytes();
+        if a == b"--" {
+            i += 1;
+            return ParseResult::Ok(opts, args[i..].to_vec());
+        }
+        if a == b"-" || !a.starts_with(b"-") {
+            return ParseResult::Ok(opts, args[i..].to_vec());
+        }
+        if a.starts_with(b"--") {
+            return ParseResult::Illegal(b'-', opts.silent);
+        }
+        for &c in &a[1..] {
+            match c {
+                b'a' => opts.all = true,
+                b's' => opts.silent = true,
+                _ => return ParseResult::Illegal(c, opts.silent),
             }
-        })
-        .collect()
+        }
+        i += 1;
+    }
+    ParseResult::Ok(opts, Vec::new())
 }
 
-/// Find all executable matches for `name` in `dirs` (PATH order).
-/// Names containing `/` bypass PATH search and are checked directly.
-pub fn find_all(name: &str, dirs: &[PathBuf]) -> Vec<Found> {
-    if name.contains('/') {
-        let p = Path::new(name);
-        if is_executable(p) {
-            return vec![Found {
-                display: name.to_string(),
-                executable: true,
-            }];
+/// Process credentials for access(X_OK) checks, parsed once from
+/// /proc/self/status (real uid/gid + supplementary groups).
+struct Creds {
+    uid: u32,
+    gid: u32,
+    groups: Vec<u32>,
+}
+
+fn creds() -> &'static Creds {
+    static CREDS: OnceLock<Creds> = OnceLock::new();
+    CREDS.get_or_init(|| {
+        let mut uid = u32::MAX;
+        let mut gid = u32::MAX;
+        let mut groups = Vec::new();
+        if let Ok(status) = fs::read_to_string("/proc/self/status") {
+            for line in status.lines() {
+                if let Some(rest) = line.strip_prefix("Uid:") {
+                    uid = rest
+                        .split_whitespace()
+                        .next()
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(u32::MAX);
+                } else if let Some(rest) = line.strip_prefix("Gid:") {
+                    gid = rest
+                        .split_whitespace()
+                        .next()
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(u32::MAX);
+                } else if let Some(rest) = line.strip_prefix("Groups:") {
+                    groups = rest
+                        .split_whitespace()
+                        .filter_map(|v| v.parse().ok())
+                        .collect();
+                }
+            }
         }
+        Creds { uid, gid, groups }
+    })
+}
+
+/// access(path, X_OK) approximation for regular files: owner/group/other
+/// execute bits against real uid/gid/groups (ACLs not modeled).
+fn x_ok(md: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let mode = md.mode();
+    let c = creds();
+    if c.uid == 0 {
+        return mode & 0o111 != 0;
+    }
+    if c.uid == md.uid() {
+        return mode & 0o100 != 0;
+    }
+    if c.gid == md.gid() || c.groups.contains(&md.gid()) {
+        return mode & 0o010 != 0;
+    }
+    mode & 0o001 != 0
+}
+
+/// `[ -f path ] && [ -x path ]` — stat (symlinks followed) regular file
+/// plus execute permission.
+pub fn is_file_exec(path: &Path) -> bool {
+    match fs::metadata(path) {
+        Ok(md) => md.is_file() && x_ok(&md),
+        Err(_) => false,
+    }
+}
+
+/// PATH as raw bytes: unset → shell default; set (even empty) → verbatim.
+pub fn path_env() -> Vec<u8> {
+    match env::var_os("PATH") {
+        Some(p) => p.as_bytes().to_vec(),
+        None => DEFAULT_PATH.to_vec(),
+    }
+}
+
+/// Apply the script's `case $PATH in (*[!:]:)` quirk and split into
+/// fields on `:`. A trailing `:` after a non-colon gets another `:`
+/// appended; field splitting then drops exactly one trailing empty
+/// field. Empty PATH yields zero elements.
+pub fn path_elements(path: &[u8]) -> Vec<Vec<u8>> {
+    let mut p = path.to_vec();
+    let n = p.len();
+    if n >= 2 && p[n - 1] == b':' && p[n - 2] != b':' {
+        p.push(b':');
+    }
+    if p.is_empty() {
         return Vec::new();
     }
-    let mut out = Vec::new();
-    for d in dirs {
-        let cand = d.join(name);
-        if is_executable(&cand) {
-            out.push(Found {
-                display: cand.to_string_lossy().into_owned(),
-                executable: true,
-            });
-        }
+    let mut v: Vec<Vec<u8>> = p.split(|&b| b == b':').map(|s| s.to_vec()).collect();
+    if p.last() == Some(&b':') {
+        v.pop();
     }
+    v
+}
+
+/// Display path for an element: empty element becomes `.`; the result
+/// is the literal `element + "/" + name` concatenation.
+fn display_path(element: &[u8], name: &[u8]) -> Vec<u8> {
+    let el = if element.is_empty() {
+        b".".as_slice()
+    } else {
+        element
+    };
+    let mut out = Vec::with_capacity(el.len() + 1 + name.len());
+    out.extend_from_slice(el);
+    out.push(b'/');
+    out.extend_from_slice(name);
     out
 }
 
-/// Locate `names` under `path_env`. Returns (output_lines, all_found).
-pub fn locate(names: &[String], path_env: &str, opts: &WhichOpts) -> (Vec<String>, bool) {
-    let dirs = path_dirs(path_env);
-    let mut lines = Vec::new();
-    let mut all_found = true;
-    for name in names {
-        let found = find_all(name, &dirs);
-        if found.is_empty() {
-            all_found = false;
-            continue;
-        }
-        let take = if opts.all { found.len() } else { 1 };
-        for f in found.iter().take(take) {
-            lines.push(f.display.clone());
-        }
+/// Write one output line; BrokenPipe exits 141 like SIGPIPE death.
+fn puts_line(out: &mut impl Write, bytes: &[u8], silent: bool) -> io::Result<()> {
+    if silent {
+        return Ok(());
     }
-    (lines, all_found)
+    out.write_all(bytes)?;
+    out.write_all(b"\n")?;
+    Ok(())
 }
 
-/// Parse argv (excluding argv[0]) into (opts, names).
-pub fn parse_args(args: &[OsString]) -> Result<(WhichOpts, Vec<String>), String> {
-    let mut opts = WhichOpts::default();
-    let mut names = Vec::new();
-    for a in args {
-        match a.to_string_lossy().as_ref() {
-            "-a" | "--all" => opts.all = true,
-            "-s" | "--silent" => opts.silent = true,
-            "--" => {}
-            s if s.starts_with('-') && s.len() > 1 => {
-                // bundled short opts like -as
-                for c in s[1..].chars() {
-                    match c {
-                        'a' => opts.all = true,
-                        's' => opts.silent = true,
-                        _ => return Err(format!("invalid option -- '{c}'")),
+/// Run the full which(1) algorithm. `argv0` is used verbatim in the
+/// usage diagnostic. Returns the process exit code.
+pub fn run(argv0: &OsStr, args: &[OsString]) -> i32 {
+    let mut stdout = io::stdout().lock();
+    let mut stderr = io::stderr().lock();
+
+    let (opts, operands) = match parse_args(args) {
+        ParseResult::Ok(o, ops) => (o, ops),
+        ParseResult::Illegal(c, silent) => {
+            // getopts diagnostic on stderr is unconditional.
+            let _ = stderr.write_all(b"Illegal option -");
+            let _ = stderr.write_all(&[c]);
+            let _ = stderr.write_all(b"\n");
+            let _ = stderr.flush();
+            // The script's puts() honors SILENT already accumulated.
+            if !silent {
+                let mut line = b"Usage: ".to_vec();
+                line.extend_from_slice(argv0.as_bytes());
+                line.extend_from_slice(b" [-as] args\n");
+                if stdout
+                    .write_all(&line)
+                    .and_then(|_| stdout.flush())
+                    .is_err()
+                {
+                    return write_fail_rc(&io::Error::last_os_error());
+                }
+            }
+            return 2;
+        }
+    };
+
+    if operands.is_empty() {
+        return 1;
+    }
+
+    let path = path_env();
+    let elements = path_elements(&path);
+
+    let mut all_ret = 0i32;
+    for prog in &operands {
+        let name_bytes = prog.as_bytes();
+        let mut ret = 1i32;
+        if name_bytes.contains(&b'/') {
+            if is_file_exec(Path::new(prog)) {
+                if let Err(e) = puts_line(&mut stdout, name_bytes, opts.silent) {
+                    return write_fail_rc(&e);
+                }
+                ret = 0;
+            }
+        } else {
+            for el in &elements {
+                let cand = display_path(el, name_bytes);
+                if is_file_exec(Path::new(OsStr::from_bytes(&cand))) {
+                    if let Err(e) = puts_line(&mut stdout, &cand, opts.silent) {
+                        return write_fail_rc(&e);
+                    }
+                    ret = 0;
+                    if !opts.all {
+                        break;
                     }
                 }
             }
-            s => names.push(s.to_string()),
+        }
+        if ret != 0 {
+            all_ret = 1;
         }
     }
-    Ok((opts, names))
+    let _ = stdout.flush();
+    all_ret
 }
 
-/// PATH from env, falling back to a compiled default if unset.
-pub fn path_env() -> String {
-    env::var("PATH").unwrap_or_else(|_| {
-        "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".to_string()
-    })
+/// Exit status for a failed stdout/stderr write: EPIPE dies like
+/// SIGPIPE (141); anything else follows `set -e` (1).
+fn write_fail_rc(e: &io::Error) -> i32 {
+    if e.kind() == io::ErrorKind::BrokenPipe {
+        141
+    } else {
+        1
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn mkexe(dir: &Path, name: &str) -> PathBuf {
-        let p = dir.join(name);
-        fs::write(&p, b"#!/bin/sh\n").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    fn oss(args: &[&str]) -> Vec<OsString> {
+        args.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn parse_short_opts_and_operands() {
+        // Arrange & Act
+        let r = parse_args(&oss(&["-a", "-s", "ls"]));
+        // Assert
+        match r {
+            ParseResult::Ok(o, ops) => {
+                assert!(o.all && o.silent);
+                assert_eq!(ops, oss(&["ls"]));
+            }
+            _ => panic!("expected Ok"),
         }
-        p
     }
 
     #[test]
-    fn finds_first_match_only() {
-        let d1 = tempfile::tempdir().unwrap();
-        let d2 = tempfile::tempdir().unwrap();
-        mkexe(d1.path(), "tool");
-        mkexe(d2.path(), "tool");
-        let path = format!("{}:{}", d1.path().display(), d2.path().display());
-        let (lines, ok) = locate(&["tool".into()], &path, &WhichOpts::default());
-        assert!(ok);
-        assert_eq!(
-            lines,
-            vec![d1.path().join("tool").to_string_lossy().to_string()]
-        );
-    }
-
-    #[test]
-    fn all_flag_finds_every_match() {
-        let d1 = tempfile::tempdir().unwrap();
-        let d2 = tempfile::tempdir().unwrap();
-        mkexe(d1.path(), "tool");
-        mkexe(d2.path(), "tool");
-        let path = format!("{}:{}", d1.path().display(), d2.path().display());
-        let (lines, ok) = locate(
-            &["tool".into()],
-            &path,
-            &WhichOpts {
-                all: true,
-                silent: false,
-            },
-        );
-        assert!(ok);
-        assert_eq!(lines.len(), 2);
-    }
-
-    #[test]
-    fn non_executable_not_matched() {
-        let d = tempfile::tempdir().unwrap();
-        let p = d.path().join("noexec");
-        fs::write(&p, b"x").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
+    fn parse_stops_at_first_operand() {
+        // Arrange & Act: `-a` after `ls` is an operand, not an option
+        let r = parse_args(&oss(&["ls", "-a"]));
+        // Assert
+        match r {
+            ParseResult::Ok(_, ops) => assert_eq!(ops, oss(&["ls", "-a"])),
+            _ => panic!("expected Ok"),
         }
-        let (lines, ok) = locate(
-            &["noexec".into()],
-            &d.path().to_string_lossy(),
-            &WhichOpts::default(),
-        );
-        assert!(!ok);
-        assert!(lines.is_empty());
     }
 
     #[test]
-    fn slash_name_checked_directly() {
-        let d = tempfile::tempdir().unwrap();
-        let p = mkexe(d.path(), "prog");
-        let name = p.to_string_lossy().to_string();
-        let (lines, ok) = locate(
-            std::slice::from_ref(&name),
-            "/nonexistent",
-            &WhichOpts::default(),
-        );
-        assert!(ok);
-        assert_eq!(lines, vec![name]);
+    fn parse_double_dash_terminates() {
+        // Arrange & Act
+        let r = parse_args(&oss(&["--", "-a", "x"]));
+        // Assert
+        match r {
+            ParseResult::Ok(_, ops) => assert_eq!(ops, oss(&["-a", "x"])),
+            _ => panic!("expected Ok"),
+        }
     }
 
     #[test]
-    fn missing_marks_not_found() {
-        let (lines, ok) = locate(
-            &["definitely-not-here-xyz".into()],
-            "/usr/bin",
-            &WhichOpts::default(),
-        );
-        assert!(!ok);
-        assert!(lines.is_empty());
+    fn parse_illegal_option_reports_char_and_silent() {
+        // Arrange & Act: `-sz` applies s then fails on z
+        let r = parse_args(&oss(&["-sz"]));
+        // Assert
+        match r {
+            ParseResult::Illegal(c, silent) => {
+                assert_eq!(c, b'z');
+                assert!(silent);
+            }
+            _ => panic!("expected Illegal"),
+        }
     }
 
     #[test]
-    fn mixed_args_exit_nonzero() {
-        let d = tempfile::tempdir().unwrap();
-        mkexe(d.path(), "real");
-        let path = d.path().to_string_lossy().to_string();
-        let (lines, ok) = locate(
-            &["real".into(), "ghost".into()],
-            &path,
-            &WhichOpts::default(),
-        );
-        assert!(!ok);
-        assert_eq!(lines.len(), 1);
+    fn parse_double_dash_word_is_illegal_dash() {
+        // Arrange & Act
+        let r = parse_args(&oss(&["--all"]));
+        // Assert
+        match r {
+            ParseResult::Illegal(c, silent) => {
+                assert_eq!(c, b'-');
+                assert!(!silent);
+            }
+            _ => panic!("expected Illegal"),
+        }
     }
 
     #[test]
-    fn empty_path_element_is_cwd() {
-        assert_eq!(
-            path_dirs(":/bin"),
-            vec![PathBuf::from("."), PathBuf::from("/bin")]
-        );
-        assert!(path_dirs("").is_empty());
+    fn path_elements_trailing_colon_quirk() {
+        // Arrange & Act & Assert: "/a:" gains a cwd element
+        assert_eq!(path_elements(b"/a:"), vec![b"/a".to_vec(), Vec::new()]);
+        let v = path_elements(b"/a:b");
+        assert_eq!(v, vec![b"/a".to_vec(), b"b".to_vec()]);
+        // "/a::" keeps one empty element
+        let v = path_elements(b"/a::");
+        assert_eq!(v, vec![b"/a".to_vec(), Vec::new()]);
+        // "/a:::" keeps two
+        let v = path_elements(b"/a:::");
+        assert_eq!(v, vec![b"/a".to_vec(), Vec::new(), Vec::new()]);
+        // empty PATH -> no elements
+        assert!(path_elements(b"").is_empty());
+        // ":" -> one empty element
+        assert_eq!(path_elements(b":"), vec![Vec::new()]);
     }
 
     #[test]
-    fn bundled_short_opts() {
-        let args = vec![OsString::from("-as"), OsString::from("ls")];
-        let (opts, names) = parse_args(&args).unwrap();
-        assert!(opts.all && opts.silent);
-        assert_eq!(names, vec!["ls".to_string()]);
+    fn display_path_uses_literal_concat() {
+        // Arrange & Act & Assert
+        assert_eq!(display_path(b"", b"ls"), b"./ls".to_vec());
+        assert_eq!(display_path(b"/a/", b"ls"), b"/a//ls".to_vec());
+        assert_eq!(display_path(b".", b"ls"), b"./ls".to_vec());
+        assert_eq!(display_path(b"/a/.", b"ls"), b"/a/./ls".to_vec());
     }
 }
