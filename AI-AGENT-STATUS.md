@@ -12,7 +12,7 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 - **Language:** rust · **Maturity:** stable
 - **Tests:** no `tests/` dir · **CI workflows:** 1
 - **Last commit:** fix(which): faithful port of debianutils which shell semantics (2026-12-11)
-- **Working tree:** clean
+- **Working tree:** 2 uncommitted change(s)
 
 ## Connection status
 
