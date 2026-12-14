@@ -10,9 +10,9 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 - **Description:** which(1)-compatible PATH search: first/all matches, -s silent, slash-path direct check, executability test
 - **Implementation:** Rust crate — 2 source file(s), ~404 LOC
 - **Language:** rust · **Maturity:** stable
-- **Tests:** no `tests/` dir · **CI workflows:** 1
-- **Last commit:** fix(which): faithful port of debianutils which shell semantics (2026-12-11)
-- **Working tree:** 2 uncommitted change(s)
+- **Tests:** no `tests/` dir · **CI workflows:** 2
+- **Last commit:** chore: mark tools-sigmaos.sh executable per component contract (2026-12-14)
+- **Working tree:** clean
 
 ## Connection status
 
