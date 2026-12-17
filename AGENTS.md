@@ -37,3 +37,7 @@ cargo fmt --check
   which.debianutils (stdout/stderr/rc), incl. PATH colon quirks,
   operand/option ordering, root-mode via unshare, SIGPIPE, non-UTF8
   args.
+
+## Repository Skill
+
+- Read `.agents/skills/sigmaos-which-maintenance/SKILL.md` before changing code, tests, manifests, or documentation.
