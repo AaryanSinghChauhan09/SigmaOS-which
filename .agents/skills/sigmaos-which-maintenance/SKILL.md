@@ -1,6 +1,6 @@
 ---
 name: sigmaos-which-maintenance
-description: Maintain SigmaOS-which (system): which(1)-compatible PATH search: first/all matches, -s silent, slash-path direct check, executability test
+description: "Maintain SigmaOS-which (system): which(1)-compatible PATH search: first/all matches, -s silent, slash-path direct check, executability test"
 ---
 
 # SigmaOS-which Maintenance & Parity Skill
