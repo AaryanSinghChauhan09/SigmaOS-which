@@ -29,3 +29,16 @@
 
 See `AGENTS.md` — it is the authoritative rule set (build/test gates, no-unsafe, AAA tests,
 GPL-3.0-or-later, SigmaOS identity, no upstream references, fail-fast, secure defaults).
+
+<!-- sigmaos-whats-next:begin -->
+
+## What's next
+
+- **Declared maturity:** `stable`
+- **Next milestone:** --read-alias/--skip-alias (bash integration); tilde expansion; non-PATH env
+- **Test evidence:** cargo test: 8 unit tests green; verified vs debianutils which 2.23; clippy -D warnings clean; fmt clean
+- Declared next milestone: --read-alias/--skip-alias (bash integration); tilde expansion; non-PATH env
+- Regression-watch: keep parity audits green, respond to fleet issues, and document behavior changes in `wiki/`.
+- Agent entry points: `AGENTS.md` (rules), `STATUS.md` (current state + fleet connections), `COMPONENT.toml` (contract), `wiki/` (full docs).
+
+<!-- sigmaos-whats-next:end -->
