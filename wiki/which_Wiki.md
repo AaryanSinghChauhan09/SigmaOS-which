@@ -6,7 +6,7 @@ which(1)-compatible PATH search: first/all matches, -s silent, slash-path direct
 
 SigmaOS-which is a SigmaOS component. **Kind:** library · **Category:** system
 
-**Provides:** `which` `sigmaos-which`
+**Provides:** `which`, `sigmaos-which`
 
 **Depends on:** (none)
 
