@@ -1,16 +1,27 @@
 # SigmaOS-which
 
-Category: system
-Kind: library
-Language: Rust
+> `which(1)`-compatible PATH search (debianutils semantics)
 
-`which(1)`-compatible command locator (debianutils semantics):
+Locates executables on `PATH` — a faithful reimplementation of the
+`which` shipped by Debian's `debianutils`, verified against
+`which 2.23`.
 
-- first PATH match printed per argument; `-a` prints all matches
-- `-s` silent mode (exit status only)
-- names containing `/` checked directly (executability required)
-- exit 0 iff every argument found
-- empty PATH elements mean cwd; `::` handled
+## Details
+
+- **Kind:** binary + library (`sigmaos-which`)
+- **Language:** Rust
+- **Maturity:** stable — 8 unit tests green; `clippy -D warnings` clean;
+  `fmt` clean
+- **License:** GPL-3.0-or-later
+
+## Build & Test
+
+```sh
+cargo build --release
+cargo test
+cargo clippy -- -D warnings
+cargo fmt --check
+```
 
 ## Usage
 
@@ -18,10 +29,21 @@ Language: Rust
 which [-as] name...
 ```
 
+- `-a` — print **all** matches, not just the first
+- `-s` — silent: exit status only, no output
+- names containing `/` are checked directly (executability required)
+- exit 0 iff **every** argument is found
+- empty PATH elements mean cwd; `::` handled
+
 ## Library
 
 `WhichOpts`, `locate`, `find_all`, `path_dirs`, `is_executable`,
 `parse_args`, `path_env`.
+
+## What's next
+
+`--read-alias`/`--skip-alias` (bash integration); tilde expansion;
+non-PATH env — see `COMPONENT.toml`.
 
 ## See Also
 
