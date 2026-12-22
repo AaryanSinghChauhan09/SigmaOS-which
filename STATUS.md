@@ -15,7 +15,7 @@
 
 ## Contract
 
-- Provides:  which  sigmaos-which
+- Provides:  `which`, `sigmaos-which`
 - Depends on:  
 - Interconnect hook: `tools-sigmaos.sh`
 
