@@ -34,7 +34,7 @@ GPL-3.0-or-later, SigmaOS identity, no upstream references, fail-fast, secure de
 
 ## What's next
 
-- **Declared maturity:** `stable`
+- **Declared maturity:** `Stable`
 - **Next milestone:** --read-alias/--skip-alias (bash integration); tilde expansion; non-PATH env
 - **Test evidence:** cargo test: 8 unit tests green; verified vs debianutils which 2.23; clippy -D warnings clean; fmt clean
 - Declared next milestone: --read-alias/--skip-alias (bash integration); tilde expansion; non-PATH env

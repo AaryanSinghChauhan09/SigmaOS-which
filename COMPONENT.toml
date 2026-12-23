@@ -17,6 +17,6 @@ provides = ["which", "sigmaos-which"]
 depends_on = []
 
 [maturity]
-status = "stable"
+status = "Stable"
 test_evidence = "cargo test: 8 unit tests green; verified vs debianutils which 2.23; clippy -D warnings clean; fmt clean"
 next_milestone = "--read-alias/--skip-alias (bash integration); tilde expansion; non-PATH env"

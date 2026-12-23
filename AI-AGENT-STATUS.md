@@ -9,10 +9,10 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 - **Component:** SigmaOS-which
 - **Description:** which(1)-compatible PATH search: first/all matches, -s silent, slash-path direct check, executability test
 - **Implementation:** Rust — 2 source file(s), ~404 LOC + 1 shell script(s), ~6 LOC
-- **Language:** rust · **Maturity:** stable
+- **Language:** rust · **Maturity:** Stable
 - **Tests:** no `tests/` dir · **CI workflows:** 2
 - **Last commit:** docs: expand README with usage, maturity, and agent guidance (2026-12-22)
-- **Working tree:** clean
+- **Working tree:** 1 uncommitted change(s)
 
 ## Connection status
 
@@ -25,7 +25,7 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 ## What's next
 
-- **Declared maturity:** `stable`
+- **Declared maturity:** `Stable`
 - **Next milestone:** --read-alias/--skip-alias (bash integration); tilde expansion; non-PATH env
 - **Test evidence:** cargo test: 8 unit tests green; verified vs debianutils which 2.23; clippy -D warnings clean; fmt clean
 - Declared next milestone: --read-alias/--skip-alias (bash integration); tilde expansion; non-PATH env
