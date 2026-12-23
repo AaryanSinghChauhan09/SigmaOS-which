@@ -4,6 +4,7 @@ kind = "library"
 version = "0.1.0"
 format = "rust"
 id = "which"
+language = "rust"
 license = "GPL-3.0-or-later"
 description = "which(1)-compatible PATH search: first/all matches, -s silent, slash-path direct check, executability test"
 
