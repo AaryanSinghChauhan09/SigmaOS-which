@@ -89,7 +89,7 @@ Section: utils
 Priority: optional
 Depends: libc6
 Description: which(1)-compatible PATH search
- which(1)-compatible PATH search
+ SigmaOS component: which(1)-compatible PATH search
 CTL
 
 PKG_DESC="$(sed -n 's/^Description: //p' "${STAGE}/DEBIAN/control" | head -1)"
