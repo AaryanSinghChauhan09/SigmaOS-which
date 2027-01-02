@@ -1,6 +1,7 @@
 ## SigmaOS-which
 
 - [Home](Home.md)
+- [Development-Plan](Development-Plan.md) — SigmaOS-which — Development Plan
 - [which_Wiki](which_Wiki.md) — SigmaOS-which Component Wiki
 
 ## Fleet
