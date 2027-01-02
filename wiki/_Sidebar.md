@@ -1,6 +1,6 @@
 ## SigmaOS-which
 
-- [Home](Home.md) — SigmaOS-which Wiki
+- [Home](Home.md)
 - [which_Wiki](which_Wiki.md) — SigmaOS-which Component Wiki
 
 ## Fleet
